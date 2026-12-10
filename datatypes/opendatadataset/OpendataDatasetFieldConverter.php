@@ -9,7 +9,8 @@
  *
  * Stati di una riga:
  *  - already: il valore e' gia' nel formato del nuovo tipo, non va riscritto
- *  - convert: il valore viene accettato e riscritto in formato canonico
+ *  - convert: il valore viene accettato e riscritto in formato canonico (con l'opzione accept_english_decimals anche il
+ *             formato inglese non ambiguo, vedi englishAmountToItalian(); la voce ha english = true)
  *  - empty:   il campo e' vuoto, non va riscritto
  *  - emptied: testo noto (opzione empty_values, per esempio "n.d.") che diventa campo vuoto
  *  - rejected: il valore non sarebbe accettato nel nuovo formato: va corretto prima dell'apply
@@ -31,7 +32,8 @@ class OpendataDatasetFieldConverter
      * @param string $field identificatore del campo da convertire
      * @param string $type amount|percentage
      * @param array $options empty_values: testi (senza distinzione di maiuscole) da trasformare in campo vuoto;
-     *                       identify_fields: identificatori dei campi che descrivono la riga nel report
+     *                       identify_fields: identificatori dei campi che descrivono la riga nel report;
+     *                       accept_english_decimals: solo per amount, legge anche "1000.00" e "1,550.33" 
      * @return array summary (conteggi), items (una voce per riga), can_apply
      * @throws InvalidArgumentException
      */
@@ -57,7 +59,10 @@ class OpendataDatasetFieldConverter
             self::STATUS_EMPTIED => 0,
             self::STATUS_REJECTED => 0,
             'meaning_changed' => 0,
+            'english' => 0,
         ];
+        $acceptEnglish = !empty($options['accept_english_decimals'])
+            && $type === OpendataDatasetNumberNormalizer::TYPE_AMOUNT;
         $items = [];
 
         foreach ($rows as $guid => $row) {
@@ -72,6 +77,7 @@ class OpendataDatasetFieldConverter
                 'reason' => '',
                 'legacy' => null,
                 'meaning_changed' => false,
+                'english' => false,
             ];
 
             $text = $raw === null ? '' : trim((string)$raw);
@@ -85,7 +91,18 @@ class OpendataDatasetFieldConverter
                     $item['legacy'] = self::legacyAnacAmount($text);
                 }
                 try {
-                    $normalized = OpendataDatasetNumberNormalizer::normalize($type, $text);
+                    try {
+                        $normalized = OpendataDatasetNumberNormalizer::normalize($type, $text);
+                    } catch (InvalidArgumentException $strict) {
+                        $italian = $acceptEnglish ? self::englishAmountToItalian($text) : null;
+                        if ($italian === null) {
+                            throw $strict;
+                        }
+                        $normalized = OpendataDatasetNumberNormalizer::normalize($type, $italian);
+                        $item['english'] = true;
+                        $item['reason'] = 'letto come formato inglese';
+                        $summary['english']++;
+                    }
                     $item['new'] = $normalized;
                     $item['status'] = ((string)$raw === $normalized) ? self::STATUS_ALREADY : self::STATUS_CONVERT;
                     if ($item['legacy'] !== null && $item['legacy'] !== $normalized) {
@@ -107,6 +124,25 @@ class OpendataDatasetFieldConverter
             'items' => $items,
             'can_apply' => $summary[self::STATUS_REJECTED] === 0,
         ];
+    }
+
+    /**
+     * Importo in formato inglese non ambiguo, riscritto in italiano; null se il testo non e' in quel formato.
+     * Dopo aver tolto euro e spazi: un solo punto seguito da 1 o 2 cifre ("1000.00", "1550.33", "2.5") oppure
+     * virgole per le migliaia e punto decimale ("1,550.33"). Un punto seguito da 3 cifre resta "migliaia" (lo
+     * decide il normalizzatore, che qui viene prima), tutto il resto non si interpreta.
+     *
+     * @param string $raw
+     * @return string|null
+     */
+    public static function englishAmountToItalian($raw)
+    {
+        $value = str_replace(["\xe2\x82\xac", "\xc2\xa0", ' ', "\t"], '', trim((string)$raw));
+        if (preg_match('/^-?\d+\.\d{1,2}$/', $value) || preg_match('/^-?\d{1,3}(,\d{3})+\.\d{1,2}$/', $value)) {
+            return strtr($value, ['.' => ',', ',' => '']);
+        }
+
+        return null;
     }
 
     /**

@@ -410,6 +410,8 @@ scrive nulla.
 php extension/occustomfind/bin/php/convert_dataset_field_type.php -sbackend --object=<id oggetto> --field=importo --type=amount --report=/tmp/importo.csv
 # conversione (solo se non ci sono righe rifiutate)
 php extension/occustomfind/bin/php/convert_dataset_field_type.php -sbackend --object=<id oggetto> --field=importo --type=amount --apply
+# come sopra, ma legge anche il formato inglese non ambiguo (1000.00, 1550.33, 1,550.33)
+php extension/occustomfind/bin/php/convert_dataset_field_type.php -sbackend --object=<id oggetto> --field=importo --type=amount --accept-english-decimals --apply
 # ripristino dal backup creato dall'apply
 php extension/occustomfind/bin/php/convert_dataset_field_type.php -sbackend --restore=<file di backup>
 ```
@@ -424,5 +426,13 @@ correggere, 1 errore.
 campo vuoto i testi indicati (mai in automatico). Salva un backup JSON (`var/<vardir>/dataset_conversion_backup/`, o
 `--backup-dir`), cambia il tipo del campo nella definizione di **ogni lingua** (versione corrente), riscrive le righe in
 un'unica transazione mantenendo data di creazione, data di modifica e autore, svuota le cache, reindicizza e verifica il
-risultato. Si converte solo da campi di testo o numerici. Su 5.000 righe il dry-run impiega meno di un secondo e
+risultato. Si converte solo da campi di testo o numerici.
+
+`--accept-english-decimals` (solo `amount`): oltre al formato italiano, accetta un punto seguito da 1 o 2 cifre
+(`1000.00`, `1550.33`, `2.5`) e le virgole delle migliaia con punto decimale (`1,550.33`). Un punto seguito da 3 cifre
+resta «migliaia» (`1.550` = 1550); `1.5.3`, `1000.000,50`, `100.000.00` e il testo restano rifiutati. Il form e l'API
+restano rigidi: l'opzione vale solo per la conversione. Le righe lette così hanno nel report il motivo «letto come formato
+inglese». La logica di accesso a eZ sta in `OpendataDatasetFieldConversion`, usata dallo script e dallo step
+`BootstrapItaliaInstallerUtils::convertDatasetFieldType` dell'installer, che converte da solo solo se nessuna riga è
+rifiutata e nessuna cambia significato, altrimenti lascia il dataset com'è e lo scrive nel log. Su 5.000 righe il dry-run impiega meno di un secondo e
 l'apply, reindicizzazione compresa, circa 8 secondi. Test della logica: `php tests/test_field_converter.php`.

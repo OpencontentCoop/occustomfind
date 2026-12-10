@@ -159,5 +159,43 @@ foreach (OpendataDatasetFieldConverter::updates($big) as $guid => $new) {
 $bigAgain = OpendataDatasetFieldConverter::analyze($rowsBig, 'importo', 'amount');
 check('3000 righe: idempotente', [], OpendataDatasetFieldConverter::updates($bigAgain));
 
+// ---------------------------------------------------------------- formato inglese (opzione accept_english_decimals)
+$eng = ['1000.00', '1550.33', '2.5', '1,550.33', '€ 323,28', '1.550', '1.000.000', '1.5.3', '1000.000,50', '100.000.00', '1550.333', 'abc', '-1000.50', '€ 1000.00', '1,550', '10 000.50'];
+$strict = OpendataDatasetFieldConverter::analyze(rows($eng), 'importo', 'amount');
+$ms = byGuid($strict);
+check('senza opzione: 1000.00 rifiutato', 'rejected', $ms['g0']['status']);
+check('senza opzione: 1,550.33 rifiutato', 'rejected', $ms['g3']['status']);
+check('senza opzione: nessuna riga english', 0, $strict['summary']['english']);
+
+$lenient = OpendataDatasetFieldConverter::analyze(rows($eng), 'importo', 'amount', ['accept_english_decimals' => true]);
+$ml = byGuid($lenient);
+$expect = [
+    'g0' => '1.000,00', 'g1' => '1.550,33', 'g2' => '2,50', 'g3' => '1.550,33', 'g4' => '323,28',
+    'g5' => '1.550,00', 'g6' => '1.000.000,00', 'g12' => '-1.000,50', 'g13' => '1.000,00', 'g15' => '10.000,50',
+];
+foreach ($expect as $guid => $new) {
+    check("english $guid nuovo valore", $new, $ml[$guid]['new']);
+    check("english $guid accettato", true, in_array($ml[$guid]['status'], ['convert', 'already'], true));
+}
+foreach (['g0', 'g1', 'g2', 'g3', 'g12', 'g13', 'g15'] as $guid) {
+    check("english $guid marcato", true, $ml[$guid]['english']);
+}
+foreach (['g4', 'g5', 'g6'] as $guid) {
+    check("english $guid non e' formato inglese", false, $ml[$guid]['english']);
+}
+foreach (['g7', 'g8', 'g9', 'g10', 'g11', 'g14'] as $guid) {
+    check("english $guid resta rifiutato", 'rejected', $ml[$guid]['status']);
+}
+check('english: conteggio righe inglesi', 7, $lenient['summary']['english']);
+check('english: conteggio rifiutate', 6, $lenient['summary']['rejected']);
+check('english: 1000.00 non cambia significato rispetto all\'export storico', false, $ml['g0']['meaning_changed']);
+check('english: 1.550 (migliaia) cambia significato come prima', true, $ml['g5']['meaning_changed']);
+
+$onlyEng = OpendataDatasetFieldConverter::analyze(rows(['1000.00', '€ 323,28', '1.464,00']), 'importo', 'amount', ['accept_english_decimals' => true]);
+check('english: tutte accettate, applicabile', true, $onlyEng['can_apply']);
+check('english: updates', ['g0' => '1.000,00', 'g1' => '323,28'], OpendataDatasetFieldConverter::updates($onlyEng));
+$pct = OpendataDatasetFieldConverter::analyze(rows(['12.5', '1,234.5']), 'importo', 'percentage', ['accept_english_decimals' => true]);
+check('english: per percentage non marca nulla', 0, $pct['summary']['english']);
+
 echo "\n$passed controlli ok, $failed falliti\n";
 exit($failed === 0 ? 0 : 1);
