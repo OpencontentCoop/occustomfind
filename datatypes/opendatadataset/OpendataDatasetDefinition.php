@@ -577,6 +577,25 @@ class OpendataDatasetDefinition implements JsonSerializable
                     throw new InvalidArgumentException("$label: " . $e->getMessage(), 0, $e);
                 }
             }
+            if (($field['type'] == 'date' || $field['type'] == 'datetime')
+                && isset($data[$field['identifier']])
+                && trim((string)$data[$field['identifier']]) !== '') {
+                $momentFormat = $field['type'] == 'date'
+                    ? ($field['date_format'] ?? '')
+                    : ($field['datetime_format'] ?? '');
+                if ($momentFormat !== '') {
+                    try {
+                        OpendataDatasetDateValidator::validate(
+                            $data[$field['identifier']],
+                            OCCustomSearchableField::convertMomentFormatToPhp($momentFormat),
+                            $momentFormat
+                        );
+                    } catch (InvalidArgumentException $e) {
+                        $label = !empty($field['label']) ? $field['label'] : $field['identifier'];
+                        throw new InvalidArgumentException("$label: " . $e->getMessage(), 0, $e);
+                    }
+                }
+            }
             if (!empty($field['enum'])) {
                 $enum = OpendataDatasetDefinition::parseEnumConfiguration($field['enum']);
                 if (!empty(array_diff($data[$field['identifier']], $enum))) {
