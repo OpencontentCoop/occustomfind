@@ -173,13 +173,44 @@ class OpendataDatasetDefinition implements JsonSerializable
         return $role;
     }
 
-    public function createDataset(OpendataDataset $dataset, $occurrence = null)
+    /**
+     * Crea una riga nuova. Con un campo di tipo identifier la chiave e' quel campo (stesso valore = stessa riga,
+     * upsert voluto). Senza, la chiave deriva dal contenuto: una riga identica a una esistente NON la sovrascrive,
+     * prende il primo guid libero (hash, hash_2, hash_3...). La scelta e' serializzata da un lock per dataset
+     * per non assegnare lo stesso guid a due richieste parallele.
+     */
+    public function createDataset(OpendataDataset $dataset)
     {
         if (!$this->canEdit()) {
             throw new ForbiddenException($this->getItemName(), 'edit');
         }
 
-        $dataset->setGuid($this->generateDatasetGuid($dataset, $occurrence));
+        if ($this->hasIdentifierField()) {
+            $dataset->setGuid($this->generateDatasetGuid($dataset));
+
+            return $this->storeNewDataset($dataset);
+        }
+
+        $db = eZDB::instance();
+        $prefix = $this->guidPrefix($dataset->getContext());
+        $hash = OpendataDatasetGuid::hashOf($dataset->getData());
+        $db->begin();
+        try {
+            $db->query("SELECT pg_advisory_xact_lock(hashtext('" . $db->escapeString($prefix) . "'))");
+            $existingGuids = (new OpendataDatasetDBStorage())->listGuids($dataset->getContext(), $prefix . $hash);
+            $dataset->setGuid(OpendataDatasetGuid::nextFree($prefix, $hash, $existingGuids));
+            $result = $this->storeNewDataset($dataset);
+            $db->commit();
+        } catch (Throwable $e) {
+            $db->rollback();
+            throw $e;
+        }
+
+        return $result;
+    }
+
+    private function storeNewDataset(OpendataDataset $dataset)
+    {
         $now = time();
         $dataset->setCreatedAt($now);
         $dataset->setModifiedAt($now);
@@ -193,6 +224,39 @@ class OpendataDatasetDefinition implements JsonSerializable
         return $this->getStorage()->createDataset($dataset);
     }
 
+    public function hasIdentifierField()
+    {
+        foreach ($this->getFields() as $field) {
+            if ($field['type'] == 'identifier') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Prefisso comune dei guid di un dataset: "{contentclassattribute_id}_{contentobject_id}_".
+     */
+    public function guidPrefix($context)
+    {
+        return $context->attribute('contentclassattribute_id') . '_' . $context->attribute('contentobject_id') . '_';
+    }
+
+    /**
+     * Guid delle righe gia' salvate. Come isEmpty() bypassa volutamente lo storage chain: la sorgente di verita' e' il DB.
+     *
+     * @return string[]
+     */
+    public function existingGuids($context)
+    {
+        return (new OpendataDatasetDBStorage())->listGuids($context);
+    }
+
+    /**
+     * Guid "naturale" di una riga: per i dataset con campo identifier e' la chiave della riga, per gli altri e' il guid
+     * della PRIMA riga con quei valori (le successive identiche lo ricevono da createDataset).
+     */
     public function generateDatasetGuid(OpendataDataset $dataset, $occurrence = null)
     {
         $fieldName = null;
@@ -210,9 +274,7 @@ class OpendataDatasetDefinition implements JsonSerializable
             }
         }
 
-        return $dataset->getContext()->attribute('contentclassattribute_id')
-            . '_' . $dataset->getContext()->attribute('contentobject_id')
-            . '_' . $key;
+        return $this->guidPrefix($dataset->getContext()) . $key;
     }
 
     /**

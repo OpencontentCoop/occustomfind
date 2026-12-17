@@ -37,6 +37,27 @@ class OpendataDatasetDBStorage implements OpendataDatasetStorageInterface
         return (int)OcOpendataDataset::count(OcOpendataDataset::definition(), ['repository' => $this->getRepositoryIdentifier($context)]);
     }
 
+    /**
+     * Guid delle righe del dataset, opzionalmente solo quelle che iniziano con $guidPrefix.
+     * Legge dal DB (sorgente di verita'), non dalla chain; usa l'indice della chiave primaria (repository, guid).
+     *
+     * @param eZContentObjectAttribute $context
+     * @param string $guidPrefix
+     * @return string[]
+     */
+    public function listGuids(eZContentObjectAttribute $context, $guidPrefix = '')
+    {
+        $db = eZDB::instance();
+        $sql = "SELECT guid FROM ocopendatadataset WHERE repository = '"
+            . $db->escapeString($this->getRepositoryIdentifier($context)) . "'";
+        if ($guidPrefix !== '') {
+            $like = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $guidPrefix);
+            $sql .= " AND guid LIKE '" . $db->escapeString($like) . "%' ESCAPE '!'";
+        }
+
+        return array_map('strval', array_column($db->arrayQuery($sql), 'guid'));
+    }
+
     public function deleteDataset(OpendataDataset $dataset)
     {
         $row = OcOpendataDataset::fetchObject(OcOpendataDataset::definition(), null, ['repository' => $this->getRepositoryIdentifier($dataset->getContext()), 'guid' => $dataset->getGuid()], true);
