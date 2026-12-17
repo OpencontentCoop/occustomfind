@@ -142,32 +142,41 @@ abstract class OpendataDatasetAbstractImporter
             throw new Exception('Invalid csv headers or empty data');
         }
 
-        // Il contatore di occorrenza e' sicuro quando l'import sostituisce
-        // integralmente il dataset (richiesto esplicitamente) O quando non
-        // c'e' proprio nulla di preesistente con cui rischiare di confondersi
-        // (es. primo import su un dataset appena creato).
-        $enableOccurrenceCounter = $this->isFullReplaceImport() || $definition->isEmpty($context);
-
         // Prima passata: se anche una sola riga e' errata l'import si ferma prima di inserire, cosi' non restano
         // importazioni a meta' e il redattore vede quali righe correggere.
         $this->validate($definition, $context);
 
-        $occurrenceByHash = [];
+        $datasets = [];
         foreach ($this->values as $row) {
             $item = $this->mapRowToItem($row, $fields);
             if ($this->isEmptyItem($item)) {
                 continue;
             }
-            $dataset = $definition->create($item, $context);
+            $datasets[] = $definition->create($item, $context);
+        }
 
-            $occurrence = null;
-            if ($enableOccurrenceCounter) {
-                $hash = md5(json_encode($dataset->getData()));
-                $occurrenceByHash[$hash] = ($occurrenceByHash[$hash] ?? 0) + 1;
-                $occurrence = $occurrenceByHash[$hash];
+        // Con un campo identifier la riga e' identificata da quel campo: si riscrive (upsert), come sempre.
+        if ($definition->hasIdentifierField()) {
+            foreach ($datasets as $dataset) {
+                $definition->createDataset($dataset);
             }
 
-            $definition->createDataset($dataset, $occurrence);
+            return;
+        }
+
+        // Senza: le righe gia' presenti non si duplicano (ricaricare lo stesso file non cambia nulla), ma le righe
+        // identiche ripetute nel file si importano tutte. Si crea solo la differenza tra file e dataset.
+        $hashes = [];
+        foreach ($datasets as $index => $dataset) {
+            $hashes[$index] = OpendataDatasetGuid::hashOf($dataset->getData());
+        }
+        $newRows = OpendataDatasetGuid::selectNewRows(
+            $definition->guidPrefix($context),
+            $hashes,
+            $definition->existingGuids($context)
+        );
+        foreach ($newRows as $index) {
+            $definition->createDataset($datasets[$index]);
         }
     }
 
@@ -231,16 +240,6 @@ abstract class OpendataDatasetAbstractImporter
     {
         $this->parse();
         return count($this->values);
-    }
-
-    /**
-     * Se true, l'import corrente svuota il dataset prima di reimportare (es. delete_before):
-     * solo in questo caso e' sicuro distinguere righe identiche con un contatore di occorrenza,
-     * perche' non c'e' nessun GUID salvato da un import precedente con cui confondersi.
-     */
-    protected function isFullReplaceImport()
-    {
-        return false;
     }
 
     abstract public function cleanup();
