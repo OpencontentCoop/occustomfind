@@ -21,11 +21,6 @@ class OpendataDatasetCsvImporter extends OpendataDatasetAbstractImporter
         $this->deleteExistingData = $deleteExistingData;
     }
 
-    protected function isFullReplaceImport()
-    {
-        return $this->deleteExistingData;
-    }
-
     public function cleanup()
     {
         $this->fileHandler->deleteLocal();
